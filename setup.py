@@ -41,7 +41,7 @@ class build_ext_dependencies(build_ext):
         build_ext.finalize_options(self)
         import numpy
 
-        self.include_dirs.append(numpy.get_include())
+        self.include_dirs.insert(0, numpy.get_include())
         self.include_dirs.append("pygeodesic\geodesic_kirsanov")
 
 
