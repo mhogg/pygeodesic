@@ -139,6 +139,90 @@ cdef class PyGeodesicAlgorithmExact:
 
         return path_length, path_points
 
+    def geodesicDistanceBounded(self, sourceIndex, targetIndex, double max_distance):
+        """
+        Calculates the geodesic distance and path from the mesh vertex with index
+        'sourceIndex' to the mesh vertex with index 'targetIndex', using
+        'max_distance' to bound the propagation.
+
+        This returns the same exact result as geodesicDistance(), but can be much
+        faster when the two vertices are close together on a large mesh.
+        geodesicDistance() always propagates over the whole mesh, because it calls
+        propagate() with max_propagation_distance fixed at GEODESIC_INF; this
+        method exposes that same parameter, re-enabling the stop-vertex check that
+        GEODESIC_INF disables.
+
+        'max_distance' is NOT an upper bound on the returned distance - it is a
+        minimum propagation radius. 'targetIndex' is supplied to propagate() as a
+        stop point, and propagation does not terminate until either (a) every stop
+        point has settled, or (b) the wavefront has exhausted the mesh. A
+        'max_distance' smaller than the true geodesic distance therefore costs
+        extra propagation time, never a truncated or approximate result: the
+        returned path is the same exact MMP geodesic geodesicDistance() would
+        return, for any max_distance that is finite and positive.
+
+        Variables:
+          sourceIndex (int): index of source vertex in mesh points array
+          targetIndex (int): index of target vertex in mesh points array
+          max_distance (float): minimum propagation radius; must be finite and > 0
+
+        Returns:
+          path_length (double): the geodesic distance from the source vertex to the
+            target vertex, or numpy.inf if the target is not reachable from the
+            source (a different connected component)
+          path_points (ndarray): the coordinates of the points that make up the
+            path, or an empty (0, 3) array when the target is unreachable
+        """
+
+        cdef Py_ssize_t i
+        cdef vector[SurfacePoint] path
+        cdef vector[SurfacePoint] sources
+        cdef vector[SurfacePoint] stop_points
+        cdef double distance
+
+        def checkIndexWithinLimits(index):
+            return index >=0 and index <= self.mesh.vertices().size()-1
+
+        # Check input variables
+        # Source and target indices should be integers within the range of mesh vertex indices
+        # max_distance should be a finite, positive number
+        try:
+            assert self.algorithm != NULL, "PyGeodesicAlgorithmExact class was not initialized correctly"
+            sourceIndex = int(sourceIndex)
+            targetIndex = int(targetIndex)
+            assert checkIndexWithinLimits(sourceIndex), "'sourceIndex' is outside limits of mesh"
+            assert checkIndexWithinLimits(targetIndex), "'targetIndex' is outside limits of mesh"
+            max_distance = float(max_distance)
+            assert max_distance == max_distance, "'max_distance' must not be NaN"
+            assert max_distance not in (float('inf'), float('-inf')), "'max_distance' must be finite"
+            assert max_distance > 0.0, "'max_distance' must be positive"
+        except Exception as e:
+            print(f'Error in PyGeodesicAlgorithmExact.geodesicDistanceBounded: {e}')
+            return None, None
+
+        cdef SurfacePoint source = SurfacePoint(&self.mesh.vertices()[sourceIndex])
+        cdef SurfacePoint target = SurfacePoint(&self.mesh.vertices()[targetIndex])
+
+        sources.push_back(source)
+        stop_points.push_back(target)
+        self.algorithm.propagate(sources, max_distance, &stop_points)
+
+        distance = 0.0
+        self.algorithm.best_source(target, distance)
+        if distance == GEODESIC_INF:
+            return numpy.inf, numpy.zeros((0, 3))
+
+        self.algorithm.trace_back(target, path)
+
+        path_points = []
+        for i in range(path.size()):
+            path_points.append([path[i].x(), path[i].y(), path[i].z()])
+
+        path_length = length(path)
+        path_points = numpy.array(path_points)
+
+        return path_length, path_points
+
     def geodesicDistances(self, source_indices=None, target_indices=None, double max_distance = GEODESIC_INF):
         """
         Calculates the distance of each target vertex from the best (closest) source vertex
